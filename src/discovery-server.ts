@@ -9,7 +9,12 @@ import {
 const SSDP_PORT = 1900;
 const MULTICAST_ADDRESS = "239.255.255.250";
 const DEVICE_TYPE = "urn:schemas-upnp-org:device:MediaServer:1";
-const SERVER_HEADER = "Node.js/v20 UPnP/1.1 PipeBombDLNA/1.0";
+// DLNA control points (e.g. Yamaha AVRs) classify a device as a DLNA Media
+// Server by the DLNADOC token in this header of the SSDP discovery response,
+// before ever fetching description.xml. UPnP/1.0 must match the device's
+// advertised specVersion. Omitting DLNADOC makes strict clients treat us as a
+// generic UPnP device and never add us to their server list.
+const SERVER_HEADER = "Linux/6.1 UPnP/1.0 DLNADOC/1.50 PipeBombDLNA/1.0";
 const MAX_AGE = 1800;
 
 interface SsdpTarget {
@@ -86,6 +91,7 @@ export class DiscoveryServer {
 				`USN: ${usn}`,
 				"BOOTID.UPNP.ORG: 1",
 				"CONFIGID.UPNP.ORG: 1",
+				"Content-Length: 0",
 				"\r\n",
 			].join("\r\n"),
 		);
