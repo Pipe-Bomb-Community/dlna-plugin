@@ -55,5 +55,7 @@ export function formatDuration(seconds: number) {
 	const hours = Math.floor(minutes / 60);
 	minutes -= hours * 60;
 
-	return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toFixed(3)}`;
+	// DLNA res@duration requires two-digit seconds (H+:MM:SS[.F+]).
+	const secondsString = seconds.toFixed(3).padStart(6, "0");
+	return `${hours}:${minutes.toString().padStart(2, "0")}:${secondsString}`;
 }

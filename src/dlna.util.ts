@@ -26,6 +26,17 @@ export interface DlnaItem {
 
 export type DlnaEntry = DlnaContainer | DlnaItem;
 
+export const CONTENT_DIRECTORY_SERVICE_TYPE =
+	"urn:schemas-upnp-org:service:ContentDirectory:1";
+export const CONNECTION_MANAGER_SERVICE_TYPE =
+	"urn:schemas-upnp-org:service:ConnectionManager:1";
+
+/**
+ * Content changes would bump this; the plugin serves a read-only view so a
+ * constant is sufficient for compliant control-point initialisation.
+ */
+export const SYSTEM_UPDATE_ID = 1;
+
 const escapeXml = (str: string): string => {
 	const xmlEntities: Record<string, string> = {
 		"<": "&lt;",
@@ -36,6 +47,56 @@ const escapeXml = (str: string): string => {
 	};
 	return str.replace(/[<>&'"]/g, (c) => xmlEntities[c] || c);
 };
+
+/**
+ * Build a SOAP action response envelope. Argument values are inserted verbatim,
+ * so callers must pre-escape any values containing XML-special characters (the
+ * DIDL Result in Browse is already escaped; capability/protocolInfo strings
+ * contain none).
+ */
+export function buildSoapResponse(
+	serviceType: string,
+	actionName: string,
+	args: Record<string, string | number>,
+): string {
+	const body = Object.entries(args)
+		.map(([key, value]) => `            <${key}>${value}</${key}>`)
+		.join("\n");
+	return `<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+    <s:Body>
+        <u:${actionName}Response xmlns:u="${serviceType}">
+${body}
+        </u:${actionName}Response>
+    </s:Body>
+</s:Envelope>`;
+}
+
+/**
+ * Build a SOAP fault carrying a UPnP error. Returned (with HTTP 500) for
+ * unrecognised actions instead of a mismatched action response, which strict
+ * control points reject.
+ */
+export function buildSoapFault(
+	errorCode: number,
+	errorDescription: string,
+): string {
+	return `<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+    <s:Body>
+        <s:Fault>
+            <faultcode>s:Client</faultcode>
+            <faultstring>UPnPError</faultstring>
+            <detail>
+                <UPnPError xmlns="urn:schemas-upnp-org:control-1-0">
+                    <errorCode>${errorCode}</errorCode>
+                    <errorDescription>${escapeXml(errorDescription)}</errorDescription>
+                </UPnPError>
+            </detail>
+        </s:Fault>
+    </s:Body>
+</s:Envelope>`;
+}
 
 export function buildDlnaBrowseResponse(
 	entries: DlnaEntry[],
@@ -54,7 +115,7 @@ export function buildDlnaBrowseResponse(
 			info["upnp:class"] = upnpClass;
 
 			return `
-    <container id="${entry.id}" parentID="${entry.parentId}" restricted="1" searchable="1" childCount="${entry.childCount ?? 1}">
+    <container id="${entry.id}" parentID="${entry.parentId}" restricted="1" searchable="0" childCount="${entry.childCount ?? 1}">
 		${Object.entries(info)
 			.map(([key, value]) => `<${key}>${value}</${key}>`)
 			.join("\n\t")}
@@ -108,15 +169,10 @@ export function buildDlnaBrowseResponse(
 	const escapedDidl = escapeXml(didlRaw.trim());
 
 	const matchCount = totalMatches ?? entries.length;
-	return `<?xml version="1.0" encoding="utf-8"?>
-<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-    <s:Body>
-        <u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1">
-            <Result>${escapedDidl}</Result>
-            <NumberReturned>${entries.length}</NumberReturned>
-            <TotalMatches>${matchCount}</TotalMatches>
-            <UpdateID>1</UpdateID>
-        </u:BrowseResponse>
-    </s:Body>
-</s:Envelope>`.trim();
+	return buildSoapResponse(CONTENT_DIRECTORY_SERVICE_TYPE, "Browse", {
+		Result: escapedDidl,
+		NumberReturned: entries.length,
+		TotalMatches: matchCount,
+		UpdateID: SYSTEM_UPDATE_ID,
+	});
 }

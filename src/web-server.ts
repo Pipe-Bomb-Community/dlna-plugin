@@ -1,12 +1,53 @@
 import { Logger } from "@sdk";
 import express from "express";
 import { Server } from "http";
-import { buildDlnaBrowseResponse, DlnaEntry } from "./dlna.util.js";
+import {
+	buildDlnaBrowseResponse,
+	buildSoapFault,
+	buildSoapResponse,
+	CONNECTION_MANAGER_SERVICE_TYPE,
+	CONTENT_DIRECTORY_SERVICE_TYPE,
+	DlnaEntry,
+	SYSTEM_UPDATE_ID,
+} from "./dlna.util.js";
 import { DlnaStructure } from "./dlna-structure.js";
 import { SessionManager } from "./session-manager.js";
 import { DlnaConfigManager } from "./dlna.config-manager.js";
 import { escapeXml } from "./util.js";
+import {
+	CONNECTION_MANAGER_SCPD,
+	CONTENT_DIRECTORY_SCPD,
+	SOURCE_PROTOCOL_INFO,
+} from "./scpd.js";
 import path from "path";
+import { randomUUID } from "crypto";
+
+/**
+ * Extract the invoked action name from a SOAPACTION header value such as
+ * `"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"`.
+ */
+function parseSoapAction(header: string | string[] | undefined): string | null {
+	if (typeof header != "string") {
+		return null;
+	}
+	const match = header.replace(/"/g, "").match(/#(.+)$/);
+	if (!match) {
+		return null;
+	}
+	return match[1]!.trim();
+}
+
+/**
+ * Send a SOAP control response with the headers UPnP control points expect.
+ */
+function sendSoap(res: express.Response, xml: string, status = 200) {
+	res.set({
+		"Content-Type": 'text/xml; charset="utf-8"',
+		Connection: "close",
+		EXT: "",
+	});
+	res.status(status).send(xml);
+}
 
 export class WebServer {
 	private server: Server | null = null;
@@ -86,6 +127,13 @@ export class WebServer {
         <eventSubURL>/dlna/event/ContentDirectory</eventSubURL>
         <SCPDURL>/dlna/scpd/ContentDirectory.xml</SCPDURL>
       </service>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+        <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>
+        <controlURL>/dlna/control/ConnectionManager</controlURL>
+        <eventSubURL>/dlna/event/ConnectionManager</eventSubURL>
+        <SCPDURL>/dlna/scpd/ConnectionManager.xml</SCPDURL>
+      </service>
     </serviceList>
   </device>
 </root>`;
@@ -94,18 +142,74 @@ export class WebServer {
 			res.send(xml);
 		});
 
+		app.get("/dlna/scpd/ContentDirectory.xml", (_req, res) => {
+			res.set("Content-Type", 'text/xml; charset="utf-8"');
+			res.send(CONTENT_DIRECTORY_SCPD);
+		});
+
+		app.get("/dlna/scpd/ConnectionManager.xml", (_req, res) => {
+			res.set("Content-Type", 'text/xml; charset="utf-8"');
+			res.send(CONNECTION_MANAGER_SCPD);
+		});
+
 		app.post("/dlna/control/ContentDirectory", async (req, res) => {
-			const body = req.body || "";
+			const body: string = req.body || "";
 			const clientId = req.ip || req.socket.remoteAddress;
 			if (!clientId) {
 				res.status(400).send("Unknown remote address or client IP");
 				return;
 			}
 
+			const action = parseSoapAction(req.headers.soapaction);
+
+			if (action == "GetSortCapabilities") {
+				sendSoap(
+					res,
+					buildSoapResponse(
+						CONTENT_DIRECTORY_SERVICE_TYPE,
+						"GetSortCapabilities",
+						{ SortCaps: "" },
+					),
+				);
+				return;
+			}
+
+			if (action == "GetSearchCapabilities") {
+				sendSoap(
+					res,
+					buildSoapResponse(
+						CONTENT_DIRECTORY_SERVICE_TYPE,
+						"GetSearchCapabilities",
+						{ SearchCaps: "" },
+					),
+				);
+				return;
+			}
+
+			if (action == "GetSystemUpdateID") {
+				sendSoap(
+					res,
+					buildSoapResponse(
+						CONTENT_DIRECTORY_SERVICE_TYPE,
+						"GetSystemUpdateID",
+						{ Id: SYSTEM_UPDATE_ID },
+					),
+				);
+				return;
+			}
+
+			// A missing SOAPACTION falls through to Browse for lenient clients;
+			// any other recognised-but-unsupported action returns a fault.
+			if (action != null && action != "Browse") {
+				this.logger.debug(`Unsupported ContentDirectory action "${action}"`);
+				sendSoap(res, buildSoapFault(401, "Invalid Action"), 500);
+				return;
+			}
+
 			const objectIdMatch = body.match(/<ObjectID>(.*?)<\/ObjectID>/i);
 			const browseFlagMatch = body.match(/<BrowseFlag>(.*?)<\/BrowseFlag>/i);
 
-			const objectId = objectIdMatch ? objectIdMatch[1] : "0";
+			const objectId = objectIdMatch ? objectIdMatch[1]! : "0";
 			const browseFlag = browseFlagMatch
 				? browseFlagMatch[1]
 				: "BrowseDirectChildren";
@@ -130,9 +234,13 @@ export class WebServer {
 						/<RequestedCount>(.*?)<\/RequestedCount>/i,
 					);
 
+					const offset = parseInt(startingIndexMatch?.[1] ?? "", 10);
+					const amount = parseInt(requestedCountMatch?.[1] ?? "", 10);
+
 					const result = await this.structure.getContents(objectId, {
-						offset: startingIndexMatch ? startingIndexMatch[1] : 0,
-						amount: requestedCountMatch ? requestedCountMatch[1] : 0,
+						offset: Number.isNaN(offset) ? 0 : offset,
+						// RequestedCount 0 means "return all"; getContents caps the page.
+						amount: Number.isNaN(amount) ? 0 : amount,
 						serverIp: this.ip!,
 						baseUrl: `http://${this.ip}:${this.port}`,
 					});
@@ -148,13 +256,84 @@ export class WebServer {
 				this.logger.error(e);
 			}
 
-			const responseXml = buildDlnaBrowseResponse(entries, totalMatches);
-			res.set({
-				"Content-Type": 'text/xml; charset="utf-8"',
-				Connection: "close",
-				EXT: "",
-			});
-			res.status(200).send(responseXml);
+			sendSoap(res, buildDlnaBrowseResponse(entries, totalMatches));
+		});
+
+		app.post("/dlna/control/ConnectionManager", (req, res) => {
+			const action = parseSoapAction(req.headers.soapaction);
+
+			if (action == "GetProtocolInfo") {
+				sendSoap(
+					res,
+					buildSoapResponse(
+						CONNECTION_MANAGER_SERVICE_TYPE,
+						"GetProtocolInfo",
+						{ Source: SOURCE_PROTOCOL_INFO, Sink: "" },
+					),
+				);
+				return;
+			}
+
+			if (action == "GetCurrentConnectionIDs") {
+				sendSoap(
+					res,
+					buildSoapResponse(
+						CONNECTION_MANAGER_SERVICE_TYPE,
+						"GetCurrentConnectionIDs",
+						{ ConnectionIDs: "0" },
+					),
+				);
+				return;
+			}
+
+			if (action == "GetCurrentConnectionInfo") {
+				sendSoap(
+					res,
+					buildSoapResponse(
+						CONNECTION_MANAGER_SERVICE_TYPE,
+						"GetCurrentConnectionInfo",
+						{
+							RcsID: -1,
+							AVTransportID: -1,
+							ProtocolInfo: "",
+							PeerConnectionManager: "",
+							PeerConnectionID: -1,
+							Direction: "Output",
+							Status: "OK",
+						},
+					),
+				);
+				return;
+			}
+
+			this.logger.debug(`Unsupported ConnectionManager action "${action}"`);
+			sendSoap(res, buildSoapFault(401, "Invalid Action"), 500);
+		});
+
+		// GENA eventing stub: acknowledge SUBSCRIBE/UNSUBSCRIBE so strict control
+		// points complete initialisation. No events are actually published.
+		app.use("/dlna/event/:service", (req, res, next) => {
+			if (req.method == "SUBSCRIBE") {
+				const existingSid = req.headers.sid;
+				const sid =
+					typeof existingSid == "string" ? existingSid : `uuid:${randomUUID()}`;
+
+				const timeout = req.headers.timeout;
+				res.set({
+					SID: sid,
+					TIMEOUT: typeof timeout == "string" ? timeout : "Second-1800",
+					Connection: "close",
+				});
+				res.status(200).end();
+				return;
+			}
+
+			if (req.method == "UNSUBSCRIBE") {
+				res.status(200).end();
+				return;
+			}
+
+			next();
 		});
 
 		app.get(`/stream/:pluginId/:libraryId/:trackId`, async (req, res) => {

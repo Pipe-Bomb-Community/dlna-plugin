@@ -12,6 +12,9 @@ export default class Plugin implements PipeBomb.Plugin {
 	private api!: PipeBomb.PluginApiContext;
 	private logger!: PipeBomb.Logger;
 
+	private webServer: WebServer | null = null;
+	private discoveryServer: DiscoveryServer | null = null;
+
 	private async getUuid(cacheDir: string) {
 		const filePath = path.join(cacheDir, "uuid.txt");
 		try {
@@ -55,6 +58,7 @@ export default class Plugin implements PipeBomb.Plugin {
 					sessionManager,
 					configManager,
 				);
+				this.webServer = webServer;
 
 				const startServer = () => {
 					const ip = configManager.getIp();
@@ -86,12 +90,21 @@ export default class Plugin implements PipeBomb.Plugin {
 					webServer,
 					dlnaUuid,
 				);
+				this.discoveryServer = discoveryServer;
 				discoveryServer.listen();
 			}),
 		);
 	}
 
-	disable() {}
+	disable() {
+		// Announce ssdp:byebye and stop serving so control points drop the
+		// device promptly instead of holding a stale entry until it expires.
+		this.discoveryServer?.close();
+		this.discoveryServer = null;
+
+		this.webServer?.close();
+		this.webServer = null;
+	}
 
 	public getLogger() {
 		return this.logger;
