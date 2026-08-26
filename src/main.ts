@@ -1,4 +1,4 @@
-import type PipeBomb from "@sdk";
+import type PipeBomb from "@pipe-bomb/plugin-sdk";
 import { DiscoveryServer } from "./discovery-server.js";
 import { WebServer } from "./web-server.js";
 import { DlnaStructure } from "./dlna-structure.js";

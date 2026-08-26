@@ -1,4 +1,8 @@
-import { ConfigManager, ConfigManagerApiContext, ConfigNode } from "@sdk";
+import {
+	ConfigManager,
+	ConfigManagerApiContext,
+	ConfigNode,
+} from "@pipe-bomb/plugin-sdk";
 
 export class DlnaConfigManager implements ConfigManager {
 	private api!: ConfigManagerApiContext;

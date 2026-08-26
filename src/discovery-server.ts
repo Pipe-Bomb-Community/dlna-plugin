@@ -1,4 +1,4 @@
-import { Logger } from "@sdk";
+import { Logger } from "@pipe-bomb/plugin-sdk";
 import dgram from "dgram";
 import { WebServer } from "./web-server.js";
 import {
@@ -26,6 +26,10 @@ interface SsdpTarget {
 export class DiscoveryServer {
 	private socket: dgram.Socket | null = null;
 	private advertiseTimer: NodeJS.Timeout | null = null;
+	// UPnP 1.1 §1.2.2: BOOTID must increment on every restart so control points
+	// discard their cached device state. A Unix timestamp (seconds) satisfies
+	// the monotonic-increase requirement and fits within the 32-bit int the spec allows.
+	private readonly bootId = Math.round(Date.now() / 1000);
 
 	constructor(
 		private readonly logger: Logger,
@@ -89,7 +93,7 @@ export class DiscoveryServer {
 				`SERVER: ${SERVER_HEADER}`,
 				`ST: ${st}`,
 				`USN: ${usn}`,
-				"BOOTID.UPNP.ORG: 1",
+				`BOOTID.UPNP.ORG: ${this.bootId}`,
 				"CONFIGID.UPNP.ORG: 1",
 				"Content-Length: 0",
 				"\r\n",
@@ -108,7 +112,7 @@ export class DiscoveryServer {
 			`NT: ${target.type}`,
 			`NTS: ${nts}`,
 			`USN: ${target.usn}`,
-			"BOOTID.UPNP.ORG: 1",
+			`BOOTID.UPNP.ORG: ${this.bootId}`,
 			"CONFIGID.UPNP.ORG: 1",
 		];
 		if (nts == "ssdp:alive") {

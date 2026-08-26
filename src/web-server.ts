@@ -1,4 +1,4 @@
-import { Logger } from "@sdk";
+import { Logger } from "@pipe-bomb/plugin-sdk";
 import express from "express";
 import { Server } from "http";
 import {
@@ -83,6 +83,12 @@ export class WebServer {
 		this.port = port;
 
 		const app = express();
+		app.use((req, _res, next) => {
+			this.logger.debug(
+				`HTTP ${req.method} ${req.path} from ${req.ip || req.socket.remoteAddress}`,
+			);
+			next();
+		});
 		app.use(
 			express.text({
 				type: ["text/xml", "application/xml"],

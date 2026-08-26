@@ -8,7 +8,7 @@ import {
 	SavedAttribute,
 	SavedAttributeValues,
 	SavedTrack,
-} from "@sdk";
+} from "@pipe-bomb/plugin-sdk";
 import { DlnaContainer, DlnaItem } from "./dlna.util.js";
 import { createAttributeRecord } from "./util.js";
 

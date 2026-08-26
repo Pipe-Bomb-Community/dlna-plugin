@@ -1,4 +1,4 @@
-import { SavedAttribute } from "@sdk";
+import { SavedAttribute } from "@pipe-bomb/plugin-sdk";
 
 export function escapeXml(string: string) {
 	return string.replace(/[<>&'"]/g, (c) => {
