@@ -47,6 +47,7 @@ export default class Plugin implements PipeBomb.Plugin {
 				const structure = new DlnaStructure(
 					this.api.getDataClient(),
 					this.api.getServerPort(),
+					() => this.api.getActiveSearchSource(),
 				);
 
 				const sessionManager = new SessionManager(this.api.getDataClient());

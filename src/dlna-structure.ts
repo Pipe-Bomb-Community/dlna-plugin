@@ -8,6 +8,7 @@ import {
 	SavedAttribute,
 	SavedAttributeValues,
 	SavedTrack,
+	SearchSource,
 } from "@pipe-bomb/plugin-sdk";
 import { DlnaContainer, DlnaItem } from "./dlna.util.js";
 import { createAttributeRecord } from "./util.js";
@@ -27,6 +28,7 @@ export class DlnaStructure {
 	constructor(
 		private readonly client: DataClient,
 		private readonly serverPort: number,
+		private readonly getSearchSource: () => SearchSource | null,
 	) {}
 
 	async getContents(
@@ -55,69 +57,118 @@ export class DlnaStructure {
 					],
 				};
 			case "all_artists": {
-				const totalMatches = await this.client.getArtistCount();
+				const source = this.getSearchSource();
+				let uuids: string[];
+				let totalMatches = -1;
 
-				const amount = Math.min(options.amount || 200, 200);
+				let amount = Math.min(options.amount || 200, 200);
+				if (amount < 0) {
+					amount = 200;
+				}
 				const offset = options.offset;
 
-				const uuids = await this.client.getArtistUuids(amount, offset);
-
-				const entries: Promise<ContentsEntry>[] = uuids.map((uuid) =>
-					this.client
-						.getArtist(uuid, {
-							relations: {
-								attributes: true,
+				if (source) {
+					const results = await source.search({
+						entities: {
+							artists: {
+								page: Math.floor(offset / amount) + 1,
+								limit: amount,
 							},
-						})
-						.then((artist) => {
-							if (artist) {
-								return this.getArtistEntry(artist, options.serverIp, "");
-							}
-							const entry: ContentsEntry = {
-								id: `artist/${uuid}`,
-								type: "container",
-								title: "Unknown Artist",
-								upnpClass: "object.container.person.musicArtist",
-							};
-							return entry;
-						}),
-				);
+						},
+					});
+					uuids = results.artists ?? [];
+					totalMatches = results.artistTotal ?? 0;
+				} else {
+					totalMatches = await this.client.getArtistCount();
+					uuids = await this.client.getArtistUuids(amount, offset);
+				}
+
+				const entries: ContentsEntry[] = Array(uuids.length).fill(null);
+
+				const artists = await this.client.getArtists(uuids, {
+					relations: {
+						attributes: true,
+					},
+				});
+
+				for (const artist of artists) {
+					const index = uuids.indexOf(artist.uuid);
+					if (index >= 0) {
+						entries[index] = this.getArtistEntry(artist, options.serverIp, "");
+					}
+				}
+
+				for (const [index, entry] of entries.entries()) {
+					if (!entry) {
+						entries[index] = {
+							id: `artist/${uuids[index]}`,
+							type: "container",
+							title: "Unknown Artist",
+							upnpClass: "object.container.person.musicArtist",
+						};
+					}
+				}
 
 				return {
-					entries: await Promise.all(entries),
+					entries,
 					totalMatches,
 				};
 			}
 			case "all_albums": {
-				const totalMatches = await this.client.getAlbumCount();
-				const uuids = await this.client.getAlbumUuids(
-					Math.min(options.amount || 200, 200),
-					options.offset,
-				);
+				const source = this.getSearchSource();
+				let uuids: string[];
+				let totalMatches = -1;
 
-				const entries: Promise<ContentsEntry>[] = uuids.map((uuid) =>
-					this.client
-						.getAlbum(uuid, {
-							relations: {
-								attributes: true,
+				let amount = Math.min(options.amount || 200, 200);
+				if (amount < 0) {
+					amount = 200;
+				}
+				const offset = options.offset;
+
+				if (source) {
+					const results = await source.search({
+						entities: {
+							albums: {
+								page: Math.floor(offset / amount) + 1,
+								limit: amount,
 							},
-						})
-						.then((album) => {
-							if (album) {
-								return this.getAlbumEntry(album, options.serverIp, "");
-							}
-							const entry: ContentsEntry = {
-								id: `album/${uuid}`,
-								type: "container",
-								title: "Unknown Album",
-								upnpClass: "object.container.album.musicAlbum",
-							};
-							return entry;
-						}),
-				);
+						},
+					});
+					uuids = results.albums ?? [];
+					totalMatches = results.albumTotal ?? 0;
+				} else {
+					totalMatches = await this.client.getAlbumCount();
+					uuids = await this.client.getAlbumUuids(amount, offset);
+				}
+
+				const entries: ContentsEntry[] = Array(uuids.length).fill(null);
+
+				const albums = await this.client.getAlbums(uuids, {
+					relations: {
+						attributes: true,
+					},
+				});
+
+				for (const album of albums) {
+					const index = uuids.indexOf(album.uuid);
+					if (index >= 0) {
+						entries[index] = this.getAlbumEntry(album, options.serverIp, "");
+					}
+				}
+
+				for (const [index, entry] of entries.entries()) {
+					if (!entry) {
+						entries[index] = {
+							id: `album/${uuids[index]}`,
+							type: "container",
+							title: "Unknown Album",
+							upnpClass: "object.container.album.musicAlbum",
+						};
+					}
+				}
 
 				return {
-					entries: await Promise.all(entries),
+					entries,
 					totalMatches,
 				};
 			}
