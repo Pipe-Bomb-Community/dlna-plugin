@@ -1,6 +1,6 @@
 {
 	"name": "dlna",
-	"version": "0.0.1",
+	"version": "1.0.0",
 	"description": "Makes music available via a DLNA server",
 	"pipebombEntry": "dist/main.js",
 	"scripts": {
