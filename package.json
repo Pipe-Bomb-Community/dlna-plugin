@@ -1,6 +1,7 @@
 {
 	"name": "dlna",
 	"version": "0.0.1",
+	"description": "Makes music available via a DLNA server",
 	"pipebombEntry": "dist/main.js",
 	"scripts": {
 		"build": "rimraf dist && tsc",
