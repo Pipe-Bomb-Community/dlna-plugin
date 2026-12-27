@@ -18,7 +18,7 @@
 		"node": "24.14.1"
 	},
 	"dependencies": {
-		"@pipe-bomb/plugin-sdk": "^0.0.4",
+		"@pipe-bomb/plugin-sdk": "^0.7.0",
 		"express": "^5.2.1"
 	}
 }
