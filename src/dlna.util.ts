@@ -126,10 +126,10 @@ export function buildDlnaBrowseResponse(
 			let protoInfo = `http-get:*:${mimeType}:*`;
 			if (mimeType === "audio/mpeg") {
 				protoInfo =
-					"http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=00;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+					"http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 			} else if (mimeType === "audio/x-flac" || mimeType === "audio/flac") {
 				protoInfo =
-					"http-get:*:audio/x-flac:DLNA.ORG_OP=00;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+					"http-get:*:audio/x-flac:DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 			}
 
 			const sizeAttr = entry.size ? ` size="${entry.size}"` : "";

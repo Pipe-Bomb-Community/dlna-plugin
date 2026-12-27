@@ -23,6 +23,9 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { spawn } from "child_process";
 
+const MP3_CONTENT_FEATURES =
+	"DLNA.ORG_PN=MP3;DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+
 /**
  * Extract the invoked action name from a SOAPACTION header value such as
  * `"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"`.
@@ -62,6 +65,16 @@ export class WebServer {
 		private readonly sessionManager: SessionManager,
 		private readonly configManager: DlnaConfigManager,
 	) {}
+
+	private setMediaHeaders(res: express.Response) {
+		res.set({
+			"Content-Type": "audio/mpeg",
+			"Accept-Ranges": "none",
+			"Cache-Control": "no-store",
+			"contentFeatures.dlna.org": MP3_CONTENT_FEATURES,
+			"transferMode.dlna.org": "Streaming",
+		});
+	}
 
 	async close() {
 		const server = this.server;
@@ -350,101 +363,110 @@ export class WebServer {
 				return;
 			}
 
+			const { pluginId, libraryId, trackId } = req.params;
+
 			// Control points (e.g. the PS3) probe media URLs with HEAD before
-			// playback. Answer immediately without creating a session or
-			// spawning a transcode.
+			// playback. Answer with the media headers immediately; do not
+			// create a session or transcode for a HEAD request.
 			if (req.method == "HEAD") {
-				res.status(200).set({
-					"Content-Type": "audio/mpeg",
-					"Cache-Control": "no-store",
-					"Accept-Ranges": "none",
+				this.setMediaHeaders(res);
+				res.status(200).end();
+				return;
+			}
+
+			try {
+				const session = await this.sessionManager.getOrCreateSession(
+					clientId,
+					pluginId,
+					libraryId,
+					trackId,
+				);
+
+				const producer = session.getAudioProducer();
+				if (producer.type != "stream") {
+					res.status(503).send("Unsupported audio producer");
+					return;
+				}
+
+				const source = await producer.getStream();
+				const ffmpeg = spawn("ffmpeg", [
+					"-hide_banner",
+					"-loglevel",
+					"error",
+					"-i",
+					"pipe:0",
+					"-vn",
+					"-map",
+					"0:a:0",
+					"-c:a",
+					"libmp3lame",
+					"-b:a",
+					"192k",
+					"-f",
+					"mp3",
+					"pipe:1",
+				]);
+
+				let stderr = "";
+				ffmpeg.stderr.on("data", (chunk) => {
+					stderr += chunk.toString();
 				});
-				res.end();
-				return;
+
+				const abort = () => {
+					source.destroy();
+					ffmpeg.kill("SIGKILL");
+				};
+
+				res.on("close", () => {
+					if (!res.writableEnded) {
+						abort();
+					}
+				});
+
+				ffmpeg.on("error", (e) => {
+					this.logger.error("Failed to start ffmpeg:", e);
+					if (!res.headersSent) {
+						res.status(500).end();
+					} else {
+						res.destroy();
+					}
+				});
+
+				ffmpeg.on("close", (code) => {
+					if (code && !res.writableEnded) {
+						this.logger.error(
+							`ffmpeg exited with code ${code}: ${stderr.trim()}`,
+						);
+						res.destroy();
+					}
+				});
+
+				source.on("error", (e) => {
+					this.logger.error("Source stream failed:", e);
+					ffmpeg.kill("SIGKILL");
+					if (!res.headersSent) {
+						res.status(500).end();
+					} else {
+						res.destroy();
+					}
+				});
+
+				ffmpeg.stdin.on("error", (e: NodeJS.ErrnoException) => {
+					if (e.code != "EPIPE") {
+						source.destroy(e);
+					}
+				});
+
+				this.setMediaHeaders(res);
+				res.status(200);
+				source.pipe(ffmpeg.stdin);
+				ffmpeg.stdout.pipe(res);
+			} catch (e) {
+				this.logger.error("Failed to stream track:", e);
+				if (!res.headersSent) {
+					res.status(500).end();
+				}
 			}
-
-			const session = await this.sessionManager.getOrCreateSession(
-				clientId,
-				req.params.pluginId,
-				req.params.libraryId,
-				req.params.trackId,
-			);
-
-			const producer = session.getAudioProducer();
-			if (producer.type != "stream") {
-				res.status(503).send("Unsupported audio producer");
-				return;
-			}
-			const source = await producer.getStream();
-
-			const ffmpeg = spawn("ffmpeg", [
-				"-hide_banner",
-				"-loglevel",
-				"error",
-				"-i",
-				"pipe:0",
-				"-vn",
-				"-map",
-				"0:a:0",
-				"-c:a",
-				"libmp3lame",
-				"-b:a",
-				"192k",
-				"-f",
-				"mp3",
-				"pipe:1",
-			]);
-
-			res.status(200).set({
-				"Content-Type": "audio/mpeg",
-				"Cache-Control": "no-store",
-				"Accept-Ranges": "none",
-			});
-
-			source.pipe(ffmpeg.stdin);
-			ffmpeg.stdout.pipe(res);
-
-			// const metadata = await producer.getMetadata();
-			// const range = req.headers.range;
-
-			// if (!range) {
-			// 	const stream = await producer.getStream();
-			// 	res.set({
-			// 		"Content-Type": metadata.mimeType,
-			// 		"Content-Length": metadata.size,
-			// 		"Accept-Ranges": "bytes",
-			// 	});
-			// 	stream.pipe(res);
-			// 	return;
-			// }
-
-			// const parts = range.replace(/bytes=/, "").split("-");
-			// const start = parseInt(parts[0]!, 10);
-			// const end = parts[1] ? parseInt(parts[1], 10) : metadata.size - 1;
-
-			// if (start >= metadata.size || end >= metadata.size) {
-			// 	res.status(416);
-			// 	res.set("Content-Range", `bytes */${metadata.size}`);
-			// 	res.send();
-			// 	return;
-			// }
-
-			// const stream = await producer.getPart(start, end);
-			// const chunkSize = end - start + 1;
-
-			// res.status(206);
-			// res.set({
-			// 	"Content-Range": `bytes ${start}-${end}/${metadata.size}`,
-			// 	"Accept-Ranges": "bytes",
-			// 	"Content-Length": chunkSize,
-			// 	"Content-Type": metadata.mimeType,
-			// });
-
-			// if (Buffer.isBuffer(stream)) {
-			// 	res.send(stream);
-			// } else {
-			// 	stream.pipe(res);
-			// }
 		});
 
 		this.server = app.listen(port, (error) => {
