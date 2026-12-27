@@ -39,6 +39,11 @@ export default class Plugin implements PipeBomb.Plugin {
 
 		this.api.registerLanguageDirectory("language");
 
+		const authClient = this.api.requestAuthClient();
+		if (!authClient) {
+			return;
+		}
+
 		this.api.requestCacheDirectory().then((cacheDir) =>
 			this.getUuid(cacheDir).then((dlnaUuid) => {
 				const configManager = new DlnaConfigManager();
@@ -46,6 +51,8 @@ export default class Plugin implements PipeBomb.Plugin {
 
 				const structure = new DlnaStructure(
 					this.api.getDataClient(),
+					authClient,
+					this.api.getPlaylistClient(),
 					this.api.getServerPort(),
 					() => this.api.getActiveSearchSource(),
 				);

@@ -1,12 +1,15 @@
 import {
 	AttributeType,
+	AuthClient,
 	DataClient,
+	ReadOnlyPlaylistClient,
 	SavedAlbum,
 	SavedAlbumArtist,
 	SavedArtist,
 	SavedArtistTrack,
 	SavedAttribute,
 	SavedAttributeValues,
+	SavedPlaylist,
 	SavedTrack,
 	SearchSource,
 } from "@pipe-bomb/plugin-sdk";
@@ -27,6 +30,8 @@ export interface ContainerResult {
 export class DlnaStructure {
 	constructor(
 		private readonly client: DataClient,
+		private readonly authClient: AuthClient,
+		private readonly playlistClient: ReadOnlyPlaylistClient,
 		private readonly serverPort: number,
 		private readonly getSearchSource: () => SearchSource | null,
 	) {}
@@ -53,6 +58,11 @@ export class DlnaStructure {
 							id: "all_albums",
 							type: "container",
 							title: "All Albums",
+						},
+						{
+							id: "all_users",
+							type: "container",
+							title: "All Users",
 						},
 					],
 				};
@@ -172,6 +182,23 @@ export class DlnaStructure {
 					totalMatches,
 				};
 			}
+			case "all_users": {
+				const users: { uuid: string; username: string }[] = [];
+
+				await this.client.forEachUserId(async (uuid) => {
+					const username = await this.authClient.getUsername(uuid);
+					if (username) {
+						users.push({ uuid, username });
+					}
+				});
+
+				return {
+					entries: users.map(({ uuid, username }) =>
+						this.getUserEntry(uuid, username, options.serverIp, ""),
+					),
+					totalMatches: users.length,
+				};
+			}
 		}
 
 		const parts = id.split("/");
@@ -282,6 +309,86 @@ export class DlnaStructure {
 			}
 		}
 
+		if (parts[0] == "user") {
+			if (parts.length == 2) {
+				const playlistUuids = await this.playlistClient.getUserPlaylistUuids(
+					parts[1]!,
+				);
+
+				const playlists = await this.playlistClient.getPlaylists(
+					playlistUuids,
+					{
+						relations: {
+							attributes: true,
+						},
+					},
+				);
+
+				return {
+					entries: playlists
+						.filter((playlist) => playlist.visibility == "public")
+						.map((playlist) =>
+							this.getPlaylistEntry(playlist, options.serverIp, ""),
+						),
+					totalMatches: playlists.length,
+				};
+			}
+		}
+
+		if (parts[0] == "playlist") {
+			if (parts.length == 2) {
+				const playlist = await this.playlistClient.getPlaylist(parts[1]!, {
+					relations: {
+						tracks: true,
+					},
+				});
+				if (playlist?.visibility == "public" && playlist.tracks) {
+					const allTrackUuids = playlist.tracks.map((track) => track.trackUuid);
+
+					let amount = Math.min(options.amount || 200, 200);
+					if (amount < 0) {
+						amount = 200;
+					}
+					const pageUuids = allTrackUuids.slice(
+						options.offset,
+						options.offset + amount,
+					);
+
+					const tracks = await this.client.getTracks(pageUuids, {
+						relations: {
+							attributes: true,
+							artists: {
+								attributes: true,
+							},
+						},
+					});
+					const tracksByUuid = new Map(
+						tracks.map((track) => [track.uuid, track]),
+					);
+
+					const entries: ContentsEntry[] = [];
+					for (const uuid of pageUuids) {
+						const track = tracksByUuid.get(uuid);
+						if (track) {
+							entries.push(
+								this.getTrackEntry(
+									track,
+									options.serverIp,
+									options.baseUrl,
+									id,
+								),
+							);
+						}
+					}
+
+					return {
+						entries,
+						totalMatches: allTrackUuids.length,
+					};
+				}
+			}
+		}
+
 		throw new Error(`Unknown object ID "${id}"`);
 	}
 
@@ -310,6 +417,13 @@ export class DlnaStructure {
 					type: "container",
 					title: "All Albums",
 				};
+			case "all_users": {
+				return {
+					parentId: "0",
+					type: "container",
+					title: "All Users",
+				};
+			}
 		}
 
 		const parts = id.split("/");
@@ -345,6 +459,37 @@ export class DlnaStructure {
 				});
 				if (album) {
 					return this.getAlbumEntry(album, options.serverIp, "all_albums");
+				}
+			}
+		}
+
+		if (parts[0] == "user") {
+			if (parts.length == 2) {
+				const username = await this.authClient.getUsername(parts[1]!);
+				if (username) {
+					return this.getUserEntry(
+						parts[1]!,
+						username,
+						options.serverIp,
+						"all_users",
+					);
+				}
+			}
+		}
+
+		if (parts[0] == "playlist") {
+			if (parts.length == 2) {
+				const playlist = await this.playlistClient.getPlaylist(parts[1]!, {
+					relations: {
+						attributes: true,
+						owner: true,
+					},
+				});
+				if (playlist) {
+					const parentId = playlist.owner?.isUser
+						? `user/${playlist.owner.userUuid}`
+						: "all_users";
+					return this.getPlaylistEntry(playlist, options.serverIp, parentId);
 				}
 			}
 		}
@@ -495,6 +640,48 @@ export class DlnaStructure {
 			type: "container",
 			title:
 				this.getAttributeValue(album?.attributes, "title", "string") ??
+				"Unknown Album",
+			upnpClass: "object.container.album.musicAlbum",
+			albumArtUrl,
+		};
+	}
+
+	private getUserEntry(
+		uuid: string,
+		username: string,
+		serverIp: string,
+		parentId: string,
+	): DlnaContainer {
+		return {
+			id: `user/${uuid}`,
+			parentId,
+			type: "container",
+			title: username,
+			upnpClass: "object.container.person.musicArtist", // todo: find a better class
+		};
+	}
+
+	private getPlaylistEntry(
+		playlist: SavedPlaylist,
+		serverIp: string,
+		parentId: string,
+	): DlnaContainer {
+		const attributes = createAttributeRecord(playlist?.attributes ?? []);
+
+		let albumArtUrl: string | undefined = undefined;
+
+		const front = attributes?.front;
+		if (front?.type == "buffer" && front.values.length) {
+			const buffer = front.values[0]!;
+			albumArtUrl = `http://${serverIp}:${this.serverPort}${buffer.url}?width=${IMAGE_SIZE}&height=${IMAGE_SIZE}`;
+		}
+
+		return {
+			id: `playlist/${playlist.uuid}`,
+			parentId,
+			type: "container",
+			title:
+				this.getAttributeValue(playlist?.attributes, "title", "string") ??
 				"Unknown Album",
 			upnpClass: "object.container.album.musicAlbum",
 			albumArtUrl,
