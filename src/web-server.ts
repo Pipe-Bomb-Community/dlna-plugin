@@ -350,6 +350,19 @@ export class WebServer {
 				return;
 			}
 
+			// Control points (e.g. the PS3) probe media URLs with HEAD before
+			// playback. Answer immediately without creating a session or
+			// spawning a transcode.
+			if (req.method == "HEAD") {
+				res.status(200).set({
+					"Content-Type": "audio/mpeg",
+					"Cache-Control": "no-store",
+					"Accept-Ranges": "none",
+				});
+				res.end();
+				return;
+			}
+
 			const session = await this.sessionManager.getOrCreateSession(
 				clientId,
 				req.params.pluginId,
@@ -385,7 +398,7 @@ export class WebServer {
 			res.status(200).set({
 				"Content-Type": "audio/mpeg",
 				"Cache-Control": "no-store",
-				// no Content-Length, no Accept-Ranges — chunked response
+				"Accept-Ranges": "none",
 			});
 
 			source.pipe(ffmpeg.stdin);

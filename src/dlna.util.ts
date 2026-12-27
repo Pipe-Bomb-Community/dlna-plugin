@@ -35,7 +35,7 @@ export const CONNECTION_MANAGER_SERVICE_TYPE =
  * Content changes would bump this; the plugin serves a read-only view so a
  * constant is sufficient for compliant control-point initialisation.
  */
-export const SYSTEM_UPDATE_ID = Date.now();
+export const SYSTEM_UPDATE_ID = Date.now() % 4294967296;
 
 const escapeXml = (str: string): string => {
 	const xmlEntities: Record<string, string> = {
