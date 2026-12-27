@@ -580,8 +580,7 @@ export class DlnaStructure {
 			type: "item",
 			id: `track/${track.uuid}`,
 			title:
-				this.getAttributeValue(attributes, "title", "string") ??
-				"Unknown Track",
+				this.getAttributeValue(attributes, "title", "string") ?? track.title,
 			url: `${baseUrl}/stream/${track.pluginId}/${track.libraryId}/${track.trackId}`,
 			duration:
 				this.getAttributeValue(attributes, "duration", "decimal") ?? undefined,
@@ -589,6 +588,7 @@ export class DlnaStructure {
 				this.getArtistString(track?.artists, attributes) ?? "Unknown Artist",
 			albumArtUrl,
 			parentId,
+			mimeType: "audio/mpeg",
 		};
 	}
 

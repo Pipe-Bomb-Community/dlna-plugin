@@ -21,6 +21,7 @@ import {
 } from "./scpd.js";
 import path from "path";
 import { randomUUID } from "crypto";
+import { spawn } from "child_process";
 
 /**
  * Extract the invoked action name from a SOAPACTION header value such as
@@ -361,48 +362,76 @@ export class WebServer {
 				res.status(503).send("Unsupported audio producer");
 				return;
 			}
+			const source = await producer.getStream();
 
-			const metadata = await producer.getMetadata();
-			const range = req.headers.range;
+			const ffmpeg = spawn("ffmpeg", [
+				"-hide_banner",
+				"-loglevel",
+				"error",
+				"-i",
+				"pipe:0",
+				"-vn",
+				"-map",
+				"0:a:0",
+				"-c:a",
+				"libmp3lame",
+				"-b:a",
+				"192k",
+				"-f",
+				"mp3",
+				"pipe:1",
+			]);
 
-			if (!range) {
-				const stream = await producer.getStream();
-				res.set({
-					"Content-Type": metadata.mimeType,
-					"Content-Length": metadata.size,
-					"Accept-Ranges": "bytes",
-				});
-				stream.pipe(res);
-				return;
-			}
-
-			const parts = range.replace(/bytes=/, "").split("-");
-			const start = parseInt(parts[0]!, 10);
-			const end = parts[1] ? parseInt(parts[1], 10) : metadata.size - 1;
-
-			if (start >= metadata.size || end >= metadata.size) {
-				res.status(416);
-				res.set("Content-Range", `bytes */${metadata.size}`);
-				res.send();
-				return;
-			}
-
-			const stream = await producer.getPart(start, end);
-			const chunkSize = end - start + 1;
-
-			res.status(206);
-			res.set({
-				"Content-Range": `bytes ${start}-${end}/${metadata.size}`,
-				"Accept-Ranges": "bytes",
-				"Content-Length": chunkSize,
-				"Content-Type": metadata.mimeType,
+			res.status(200).set({
+				"Content-Type": "audio/mpeg",
+				"Cache-Control": "no-store",
+				// no Content-Length, no Accept-Ranges — chunked response
 			});
 
-			if (Buffer.isBuffer(stream)) {
-				res.send(stream);
-			} else {
-				stream.pipe(res);
-			}
+			source.pipe(ffmpeg.stdin);
+			ffmpeg.stdout.pipe(res);
+
+			// const metadata = await producer.getMetadata();
+			// const range = req.headers.range;
+
+			// if (!range) {
+			// 	const stream = await producer.getStream();
+			// 	res.set({
+			// 		"Content-Type": metadata.mimeType,
+			// 		"Content-Length": metadata.size,
+			// 		"Accept-Ranges": "bytes",
+			// 	});
+			// 	stream.pipe(res);
+			// 	return;
+			// }
+
+			// const parts = range.replace(/bytes=/, "").split("-");
+			// const start = parseInt(parts[0]!, 10);
+			// const end = parts[1] ? parseInt(parts[1], 10) : metadata.size - 1;
+
+			// if (start >= metadata.size || end >= metadata.size) {
+			// 	res.status(416);
+			// 	res.set("Content-Range", `bytes */${metadata.size}`);
+			// 	res.send();
+			// 	return;
+			// }
+
+			// const stream = await producer.getPart(start, end);
+			// const chunkSize = end - start + 1;
+
+			// res.status(206);
+			// res.set({
+			// 	"Content-Range": `bytes ${start}-${end}/${metadata.size}`,
+			// 	"Accept-Ranges": "bytes",
+			// 	"Content-Length": chunkSize,
+			// 	"Content-Type": metadata.mimeType,
+			// });
+
+			// if (Buffer.isBuffer(stream)) {
+			// 	res.send(stream);
+			// } else {
+			// 	stream.pipe(res);
+			// }
 		});
 
 		this.server = app.listen(port, (error) => {
