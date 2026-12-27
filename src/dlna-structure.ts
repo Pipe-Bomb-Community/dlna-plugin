@@ -15,6 +15,11 @@ import {
 } from "@pipe-bomb/plugin-sdk";
 import { DlnaContainer, DlnaItem } from "./dlna.util.js";
 import { createAttributeRecord } from "./util.js";
+import {
+	LPCM_BYTES_PER_FRAME,
+	LPCM_MIME,
+	getLpcmFrameCount,
+} from "./lpcm.js";
 
 const IMAGE_SIZE = 180;
 
@@ -392,6 +397,29 @@ export class DlnaStructure {
 		throw new Error(`Unknown object ID "${id}"`);
 	}
 
+	async getTrackDuration(
+		pluginId: string,
+		libraryId: string,
+		trackId: string,
+	): Promise<number | null> {
+		const track = await this.client.getTrack(pluginId, libraryId, trackId, {
+			relations: {
+				attributes: true,
+			},
+		});
+		if (!track) {
+			return null;
+		}
+
+		const attributes = createAttributeRecord(track.attributes ?? []);
+		const duration = this.getAttributeValue(attributes, "duration", "decimal");
+		return typeof duration == "number" &&
+			Number.isFinite(duration) &&
+			duration > 0
+			? duration
+			: null;
+	}
+
 	async getMetadata(
 		id: string,
 		options: {
@@ -576,19 +604,29 @@ export class DlnaStructure {
 			albumArtUrl = `http://${serverIp}:${this.serverPort}${buffer.url}?width=${IMAGE_SIZE}&height=${IMAGE_SIZE}`;
 		}
 
+		const duration = this.getAttributeValue(attributes, "duration", "decimal");
+		const hasDuration =
+			typeof duration == "number" &&
+			Number.isFinite(duration) &&
+			duration > 0;
+		const lpcmFrameCount = hasDuration ? getLpcmFrameCount(duration) : 0;
+
 		return {
 			type: "item",
 			id: `track/${track.uuid}`,
 			title:
-				this.getAttributeValue(attributes, "title", "string") ?? track.title,
+				this.getAttributeValue(attributes, "title", "string") || track.title,
 			url: `${baseUrl}/stream/${track.pluginId}/${track.libraryId}/${track.trackId}`,
-			duration:
-				this.getAttributeValue(attributes, "duration", "decimal") ?? undefined,
+			duration: hasDuration ? duration : undefined,
 			artist:
 				this.getArtistString(track?.artists, attributes) ?? "Unknown Artist",
 			albumArtUrl,
 			parentId,
-			mimeType: "audio/mpeg",
+			mimeType: hasDuration && lpcmFrameCount > 0 ? LPCM_MIME : "audio/mpeg",
+			size:
+				hasDuration && lpcmFrameCount > 0
+					? lpcmFrameCount * LPCM_BYTES_PER_FRAME
+					: undefined,
 		};
 	}
 

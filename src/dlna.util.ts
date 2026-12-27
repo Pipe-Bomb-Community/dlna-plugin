@@ -1,4 +1,5 @@
 import { formatDuration } from "./util.js";
+import { LPCM_CONTENT_FEATURES, LPCM_MIME } from "./lpcm.js";
 
 export interface DlnaContainer {
 	type: "container";
@@ -127,6 +128,8 @@ export function buildDlnaBrowseResponse(
 			if (mimeType === "audio/mpeg") {
 				protoInfo =
 					"http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+			} else if (mimeType === LPCM_MIME) {
+				protoInfo = `http-get:*:${LPCM_MIME}:${LPCM_CONTENT_FEATURES}`;
 			} else if (mimeType === "audio/x-flac" || mimeType === "audio/flac") {
 				protoInfo =
 					"http-get:*:audio/x-flac:DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";

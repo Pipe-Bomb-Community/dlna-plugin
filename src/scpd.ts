@@ -289,6 +289,8 @@ export const CONNECTION_MANAGER_SCPD = `<?xml version="1.0" encoding="utf-8"?>
 	</serviceStateTable>
 </scpd>`;
 
+import { LPCM_CONTENT_FEATURES, LPCM_MIME } from "./lpcm.js";
+
 /**
  * The set of `protocolInfo` values the server can stream, returned by
  * ConnectionManager::GetProtocolInfo (Source). Keep this aligned with the
@@ -297,6 +299,7 @@ export const CONNECTION_MANAGER_SCPD = `<?xml version="1.0" encoding="utf-8"?>
  */
 export const SOURCE_PROTOCOL_INFO = [
 	"http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000",
+	`http-get:*:${LPCM_MIME}:${LPCM_CONTENT_FEATURES}`,
 	"http-get:*:audio/mpeg:*",
 	"http-get:*:audio/x-flac:*",
 	"http-get:*:audio/flac:*",
