@@ -106,9 +106,9 @@ export function buildDlnaBrowseResponse(
 		const info: Record<string, string> = {
 			"dc:title": escapeXml(entry.title),
 		};
-		if (entry.albumArtUrl) {
-			info["upnp:albumArtURI"] = escapeXml(entry.albumArtUrl);
-		}
+		// if (entry.albumArtUrl) {
+		// 	info["upnp:albumArtURI"] = escapeXml(entry.albumArtUrl);
+		// }
 
 		if (entry.type === "container") {
 			const upnpClass = entry.upnpClass || "object.container.storageFolder";
