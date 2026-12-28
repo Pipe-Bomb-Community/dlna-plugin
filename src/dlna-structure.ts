@@ -21,8 +21,6 @@ import {
 	getLpcmFrameCount,
 } from "./lpcm.js";
 
-const IMAGE_SIZE = 180;
-
 export type ContentsEntry =
 	| Omit<DlnaContainer, "parentId">
 	| Omit<DlnaItem, "parentId">;
@@ -109,7 +107,7 @@ export class DlnaStructure {
 				for (const artist of artists) {
 					const index = uuids.indexOf(artist.uuid);
 					if (index >= 0) {
-						entries[index] = this.getArtistEntry(artist, options.serverIp, "");
+						entries[index] = this.getArtistEntry(artist, options.baseUrl, "");
 					}
 				}
 
@@ -167,7 +165,7 @@ export class DlnaStructure {
 				for (const album of albums) {
 					const index = uuids.indexOf(album.uuid);
 					if (index >= 0) {
-						entries[index] = this.getAlbumEntry(album, options.serverIp, "");
+						entries[index] = this.getAlbumEntry(album, options.baseUrl, "");
 					}
 				}
 
@@ -199,7 +197,7 @@ export class DlnaStructure {
 
 				return {
 					entries: users.map(({ uuid, username }) =>
-						this.getUserEntry(uuid, username, options.serverIp, ""),
+						this.getUserEntry(uuid, username, ""),
 					),
 					totalMatches: users.length,
 				};
@@ -275,7 +273,7 @@ export class DlnaStructure {
 
 				return {
 					entries: tracks.map((track) =>
-						this.getTrackEntry(track, options.serverIp, options.baseUrl, id),
+						this.getTrackEntry(track, options.baseUrl, id),
 					),
 				};
 			}
@@ -303,7 +301,6 @@ export class DlnaStructure {
 
 								return this.getTrackEntry(
 									track.track,
-									options.serverIp,
 									options.baseUrl,
 									"",
 								);
@@ -333,7 +330,7 @@ export class DlnaStructure {
 					entries: playlists
 						.filter((playlist) => playlist.visibility == "public")
 						.map((playlist) =>
-							this.getPlaylistEntry(playlist, options.serverIp, ""),
+							this.getPlaylistEntry(playlist, options.baseUrl, ""),
 						),
 					totalMatches: playlists.length,
 				};
@@ -378,7 +375,6 @@ export class DlnaStructure {
 							entries.push(
 								this.getTrackEntry(
 									track,
-									options.serverIp,
 									options.baseUrl,
 									id,
 								),
@@ -395,6 +391,10 @@ export class DlnaStructure {
 		}
 
 		throw new Error(`Unknown object ID "${id}"`);
+	}
+
+	async getArtwork(resourceUuid: string, extension: string) {
+		return this.client.getResource(resourceUuid, extension);
 	}
 
 	async getTrackDuration(
@@ -424,6 +424,7 @@ export class DlnaStructure {
 		id: string,
 		options: {
 			serverIp: string;
+			baseUrl: string;
 		},
 	): Promise<Omit<DlnaContainer, "id"> | Omit<DlnaItem, "id">> {
 		switch (id) {
@@ -464,7 +465,7 @@ export class DlnaStructure {
 					},
 				});
 				if (artist) {
-					return this.getArtistEntry(artist, options.serverIp, "all_artists");
+					return this.getArtistEntry(artist, options.baseUrl, "all_artists");
 				}
 			}
 
@@ -486,7 +487,7 @@ export class DlnaStructure {
 					},
 				});
 				if (album) {
-					return this.getAlbumEntry(album, options.serverIp, "all_albums");
+					return this.getAlbumEntry(album, options.baseUrl, "all_albums");
 				}
 			}
 		}
@@ -495,12 +496,7 @@ export class DlnaStructure {
 			if (parts.length == 2) {
 				const username = await this.authClient.getUsername(parts[1]!);
 				if (username) {
-					return this.getUserEntry(
-						parts[1]!,
-						username,
-						options.serverIp,
-						"all_users",
-					);
+					return this.getUserEntry(parts[1]!, username, "all_users");
 				}
 			}
 		}
@@ -517,7 +513,7 @@ export class DlnaStructure {
 					const parentId = playlist.owner?.isUser
 						? `user/${playlist.owner.userUuid}`
 						: "all_users";
-					return this.getPlaylistEntry(playlist, options.serverIp, parentId);
+					return this.getPlaylistEntry(playlist, options.baseUrl, parentId);
 				}
 			}
 		}
@@ -588,21 +584,26 @@ export class DlnaStructure {
 		return artistString || null;
 	}
 
+	private getArtUrl(
+		attributes: Record<string, SavedAttribute>,
+		key: string,
+		baseUrl: string,
+	) {
+		const attribute = attributes?.[key];
+		if (attribute?.type == "buffer" && attribute.values.length) {
+			const buffer = attribute.values[0]!;
+			return `${baseUrl}/art/${buffer.uuid}.${buffer.extension}`;
+		}
+		return undefined;
+	}
+
 	private getTrackEntry(
 		track: SavedTrack,
-		serverIp: string,
 		baseUrl: string,
 		parentId: string,
 	): DlnaItem {
 		const attributes = createAttributeRecord(track?.attributes ?? []);
-
-		let albumArtUrl: string | undefined = undefined;
-
-		const front = attributes?.front;
-		if (front?.type == "buffer" && front.values.length) {
-			const buffer = front.values[0]!;
-			albumArtUrl = `http://${serverIp}:${this.serverPort}${buffer.url}?width=${IMAGE_SIZE}&height=${IMAGE_SIZE}`;
-		}
+		const albumArtUrl = this.getArtUrl(attributes, "front", baseUrl);
 
 		const duration = this.getAttributeValue(attributes, "duration", "decimal");
 		const hasDuration =
@@ -632,18 +633,11 @@ export class DlnaStructure {
 
 	private getArtistEntry(
 		artist: SavedArtist,
-		serverIp: string,
+		baseUrl: string,
 		parentId: string,
 	): DlnaContainer {
 		const attributes = createAttributeRecord(artist?.attributes ?? []);
-
-		let albumArtUrl: string | undefined = undefined;
-
-		const thumb = attributes?.thumb;
-		if (thumb?.type == "buffer" && thumb.values.length) {
-			const buffer = thumb.values[0]!;
-			albumArtUrl = `http://${serverIp}:${this.serverPort}${buffer.url}?width=${IMAGE_SIZE}&height=${IMAGE_SIZE}`;
-		}
+		const albumArtUrl = this.getArtUrl(attributes, "thumb", baseUrl);
 
 		return {
 			id: `artist/${artist.uuid}`,
@@ -659,18 +653,11 @@ export class DlnaStructure {
 
 	private getAlbumEntry(
 		album: SavedAlbum,
-		serverIp: string,
+		baseUrl: string,
 		parentId: string,
 	): DlnaContainer {
 		const attributes = createAttributeRecord(album?.attributes ?? []);
-
-		let albumArtUrl: string | undefined = undefined;
-
-		const front = attributes?.front;
-		if (front?.type == "buffer" && front.values.length) {
-			const buffer = front.values[0]!;
-			albumArtUrl = `http://${serverIp}:${this.serverPort}${buffer.url}?width=${IMAGE_SIZE}&height=${IMAGE_SIZE}`;
-		}
+		const albumArtUrl = this.getArtUrl(attributes, "front", baseUrl);
 
 		return {
 			id: `album/${album.uuid}`,
@@ -687,7 +674,6 @@ export class DlnaStructure {
 	private getUserEntry(
 		uuid: string,
 		username: string,
-		serverIp: string,
 		parentId: string,
 	): DlnaContainer {
 		return {
@@ -701,18 +687,13 @@ export class DlnaStructure {
 
 	private getPlaylistEntry(
 		playlist: SavedPlaylist,
-		serverIp: string,
+		baseUrl: string,
 		parentId: string,
 	): DlnaContainer {
 		const attributes = createAttributeRecord(playlist?.attributes ?? []);
-
-		let albumArtUrl: string | undefined = undefined;
-
-		const front = attributes?.front;
-		if (front?.type == "buffer" && front.values.length) {
-			const buffer = front.values[0]!;
-			albumArtUrl = `http://${serverIp}:${this.serverPort}${buffer.url}?width=${IMAGE_SIZE}&height=${IMAGE_SIZE}`;
-		}
+		const albumArtUrl =
+			this.getArtUrl(attributes, "thumb", baseUrl) ??
+			this.getArtUrl(attributes, "front", baseUrl);
 
 		return {
 			id: `playlist/${playlist.uuid}`,

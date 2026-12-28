@@ -19,6 +19,7 @@
 	},
 	"dependencies": {
 		"@pipe-bomb/plugin-sdk": "^0.7.0",
-		"express": "^5.2.1"
+		"express": "^5.2.1",
+		"sharp": "^0.35.5"
 	}
 }

@@ -23,6 +23,7 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { spawn } from "child_process";
 import { Readable, Transform, TransformCallback } from "stream";
+import sharp from "sharp";
 import {
 	LPCM_BYTES_PER_FRAME,
 	LPCM_CONTENT_FEATURES,
@@ -108,6 +109,7 @@ export class WebServer {
 	private server: Server | null = null;
 	private port: number | null = null;
 	private ip: string | null = null;
+	private readonly artworkCache = new Map<string, Buffer>();
 
 	constructor(
 		private readonly logger: Logger,
@@ -548,6 +550,7 @@ export class WebServer {
 				if (browseFlag == "BrowseMetadata") {
 					const entry = await this.structure.getMetadata(objectId, {
 						serverIp: this.ip!,
+						baseUrl: `http://${this.ip}:${this.port}`,
 					});
 					entries.push({
 						...entry,
@@ -661,6 +664,61 @@ export class WebServer {
 			}
 
 			next();
+		});
+
+		app.get(`/art/:file`, async (req, res) => {
+			const match = /^([0-9a-fA-F-]{36})\.([a-zA-Z0-9]+)$/.exec(req.params.file);
+			if (!match) {
+				res.status(404).end();
+				return;
+			}
+
+			const uuid = match[1]!;
+			const extension = match[2]!;
+			const cacheKey = `${uuid}.${extension}`;
+
+			try {
+				let jpeg = this.artworkCache.get(cacheKey);
+				if (!jpeg) {
+					const raw = await this.structure.getArtwork(uuid, extension);
+					if (!raw) {
+						res.status(404).end();
+						return;
+					}
+
+					try {
+						jpeg = await sharp(raw)
+							.resize(160, 160, { fit: "cover" })
+							.jpeg({ quality: 80 })
+							.toBuffer();
+					} catch (e) {
+						this.logger.error(`Failed to convert artwork ${cacheKey}:`, e);
+						res.status(404).end();
+						return;
+					}
+
+					if (this.artworkCache.size >= 300) {
+						const oldest = this.artworkCache.keys().next().value;
+						if (oldest) {
+							this.artworkCache.delete(oldest);
+						}
+					}
+					this.artworkCache.set(cacheKey, jpeg);
+				}
+
+				res.status(200).set({
+					"Content-Type": "image/jpeg",
+					"Content-Length": jpeg.length.toString(),
+					"Cache-Control": "public, max-age=31536000, immutable",
+					ETag: `"${uuid}-jpeg-tn"`,
+				});
+				res.end(jpeg);
+			} catch (e) {
+				this.logger.error(`Failed to serve artwork ${cacheKey}:`, e);
+				if (!res.headersSent) {
+					res.status(404).end();
+				}
+			}
 		});
 
 		app.get(`/stream/:pluginId/:libraryId/:trackId`, async (req, res) => {

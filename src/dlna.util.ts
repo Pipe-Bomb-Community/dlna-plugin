@@ -107,9 +107,9 @@ export function buildDlnaBrowseResponse(
 		const info: Record<string, string> = {
 			"dc:title": escapeXml(entry.title),
 		};
-		// if (entry.albumArtUrl) {
-		// 	info["upnp:albumArtURI"] = escapeXml(entry.albumArtUrl);
-		// }
+		const albumArtElement = entry.albumArtUrl
+			? `\n\t<upnp:albumArtURI dlna:profileID="JPEG_TN">${escapeXml(entry.albumArtUrl)}</upnp:albumArtURI>`
+			: "";
 
 		if (entry.type === "container") {
 			const upnpClass = entry.upnpClass || "object.container.storageFolder";
@@ -119,7 +119,7 @@ export function buildDlnaBrowseResponse(
     <container id="${entry.id}" parentID="${entry.parentId}" restricted="1" searchable="0" childCount="${entry.childCount ?? 1}">
 		${Object.entries(info)
 			.map(([key, value]) => `<${key}>${value}</${key}>`)
-			.join("\n\t")}
+			.join("\n\t")}${albumArtElement}
     </container>`.trim();
 		} else {
 			const mimeType = entry.mimeType || "audio/mpeg";
@@ -156,7 +156,7 @@ export function buildDlnaBrowseResponse(
 			return `<item id="${entry.id}" parentID="${entry.parentId}" restricted="1">
 	${Object.entries(info)
 		.map(([key, value]) => `<${key}>${value}</${key}>`)
-		.join("\n\t")}
+		.join("\n\t")}${albumArtElement}
 	${resElement}
 </item>`.trim();
 		}
